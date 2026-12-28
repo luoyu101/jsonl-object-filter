@@ -3,8 +3,10 @@
 // Handles a leading UTF-8 BOM, CRLF line endings, a final line without
 // a trailing newline, and drops invalid UTF-8 or malformed JSON lines.
 // Grader I/O: no argument, read the only /input/<id>.in and write
-// /output/<id>.out (MAKEFUN_INPUT_DIR / MAKEFUN_OUTPUT_DIR override);
-// with a path argument, read it and write the result to stdout.
+// /output/<id>.out (MAKEFUN_INPUT_DIR / MAKEFUN_OUTPUT_DIR override),
+// and write nothing to stdout: the grader does not read it, so a large
+// answer written there fills the pipe and blocks the run to its cap.
+// With a path argument, read it and write the result to stdout.
 import { readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 let inName = null;
@@ -22,25 +24,32 @@ if (data.length >= 3 && data[0] === 0xef && data[1] === 0xbb && data[2] === 0xbf
 }
 const decoder = new TextDecoder('utf-8', { fatal: true });
 const newline = Buffer.from('\n');
-let start = 0; const out = [];
-for (let i = 0; i <= data.length; i++) {
-  if (i === data.length || data[i] === 0x0a) {
-    let line = data.subarray(start, i);
-    if (line.length > 0) {
-      try {
-        const v = JSON.parse(decoder.decode(line));
-        if (v !== null && typeof v === 'object' && !Array.isArray(v)) {
-          out.push(line); out.push(newline);
-        }
-      } catch {}
-    }
-    start = i + 1;
+const out = [];
+let start = 0;
+while (start <= data.length) {
+  let end = data.indexOf(0x0a, start);
+  if (end === -1) end = data.length;
+  const line = data.subarray(start, end);
+  // Only a line whose first non-whitespace byte is '{' can be an object;
+  // JSON whitespace is space, tab and CR here (LF ends the line).
+  let i = 0;
+  while (i < line.length && (line[i] === 0x20 || line[i] === 0x09 || line[i] === 0x0d)) i++;
+  if (i < line.length && line[i] === 0x7b) {
+    try {
+      const v = JSON.parse(decoder.decode(line));
+      if (v !== null && typeof v === 'object' && !Array.isArray(v)) {
+        out.push(line); out.push(newline);
+      }
+    } catch {}
   }
+  if (end === data.length) break;
+  start = end + 1;
 }
 const result = Buffer.concat(out);
-process.stdout.write(result);
 if (inName) {
   const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
   mkdirSync(outputDir, { recursive: true });
   writeFileSync(join(outputDir, inName.slice(0, -3) + '.out'), result);
+} else {
+  process.stdout.write(result);
 }
